@@ -91,6 +91,16 @@
   const FRUIT_TYPE_NAMES = Object.keys(FRUIT_TYPES);
   const HORIZONTAL_VELOCITY_MULTIPLIER = 8;
   const VERTICAL_VELOCITY_MULTIPLIER = 15;
+  const BASE_SPAWN_INTERVAL_MS = 800;
+  const MIN_SPAWN_INTERVAL_MS = 260;
+  const SPAWN_INTERVAL_SCORE_STEP = 5;
+  const SPAWN_INTERVAL_DECREASE_MS = 45;
+  const BASE_GRAVITY = 0.5;
+  const MAX_GRAVITY = 1.2;
+  const GRAVITY_SCORE_STEP = 0.025;
+  const BASE_LAUNCH_BOOST = 0;
+  const MAX_LAUNCH_BOOST = 12;
+  const LAUNCH_BOOST_SCORE_STEP = 0.5;
 
   for (const [fruitType, fruitConfig] of Object.entries(FRUIT_TYPES)) {
     fruitConfig.image.src = fruitConfig.imageUrl;
@@ -322,7 +332,7 @@
 
   let fruits = [];
   let slices = [];
-  let spawnIntervalId = null;
+  let spawnTimeoutId = null;
   let animationFrameId = null;
   let last = null;
   let score = 0;
@@ -368,6 +378,24 @@
     return FRUIT_TYPE_NAMES[0];
   }
 
+  function getDifficultyState() {
+    const scoreTier = Math.floor(score / SPAWN_INTERVAL_SCORE_STEP);
+    return {
+      spawnIntervalMs: Math.max(
+        MIN_SPAWN_INTERVAL_MS,
+        BASE_SPAWN_INTERVAL_MS - scoreTier * SPAWN_INTERVAL_DECREASE_MS,
+      ),
+      gravity: Math.min(
+        MAX_GRAVITY,
+        BASE_GRAVITY + scoreTier * GRAVITY_SCORE_STEP,
+      ),
+      launchBoost: Math.min(
+        MAX_LAUNCH_BOOST,
+        BASE_LAUNCH_BOOST + scoreTier * LAUNCH_BOOST_SCORE_STEP,
+      ),
+    };
+  }
+
   function updateHud() {
     const livesLeft = Math.max(0, 3 - bombsSliced);
     const best = Math.max(bestScore, score);
@@ -388,14 +416,31 @@
   function syncSimulation() {
     const shouldRun = gameplayVisible && gameState === "playing";
 
-    if (shouldRun && spawnIntervalId === null) {
-      spawnIntervalId = window.setInterval(spawnFruit, 800);
+    if (shouldRun && spawnTimeoutId === null) {
+      scheduleNextSpawn();
     }
 
-    if (!shouldRun && spawnIntervalId !== null) {
-      clearInterval(spawnIntervalId);
-      spawnIntervalId = null;
+    if (!shouldRun && spawnTimeoutId !== null) {
+      clearTimeout(spawnTimeoutId);
+      spawnTimeoutId = null;
     }
+  }
+
+  function scheduleNextSpawn() {
+    if (!gameplayVisible || gameState !== "playing") {
+      return;
+    }
+
+    if (spawnTimeoutId !== null) {
+      clearTimeout(spawnTimeoutId);
+    }
+
+    const { spawnIntervalMs } = getDifficultyState();
+    spawnTimeoutId = window.setTimeout(() => {
+      spawnTimeoutId = null;
+      spawnFruit();
+      scheduleNextSpawn();
+    }, spawnIntervalMs);
   }
 
   function spawnFruit() {
@@ -406,13 +451,17 @@
     const type = getRandomFruitType();
     const fruitConfig = FRUIT_TYPES[type];
     const radius = fruitConfig.radius;
+    const { launchBoost } = getDifficultyState();
 
     fruits.push({
       type,
       x: Math.random() * canvas.width,
       y: canvas.height + radius,
       vx: (Math.random() - 0.5) * HORIZONTAL_VELOCITY_MULTIPLIER,
-      vy: -Math.random() * 10 - VERTICAL_VELOCITY_MULTIPLIER,
+      vy:
+        -Math.random() * 10 -
+        VERTICAL_VELOCITY_MULTIPLIER -
+        launchBoost,
       radius,
       slicedAt: null,
     });
@@ -508,6 +557,9 @@
         } else {
           score += fruitConfig?.points ?? 1;
           persistBestScore(score);
+          if (gameplayVisible && gameState === "playing") {
+            scheduleNextSpawn();
+          }
         }
 
         updateHud();
@@ -602,11 +654,13 @@
   }
 
   function updateWorld(now) {
+    const { gravity } = getDifficultyState();
+
     fruits.forEach((fruit) => {
       if (fruit.slicedAt === null && gameState === "playing") {
         fruit.x += fruit.vx;
         fruit.y += fruit.vy;
-        fruit.vy += 0.5;
+        fruit.vy += gravity;
       }
     });
 
@@ -718,9 +772,9 @@
   loadScoreState();
 
   window.__fruitNinjaCleanup = () => {
-    if (spawnIntervalId !== null) {
-      clearInterval(spawnIntervalId);
-      spawnIntervalId = null;
+    if (spawnTimeoutId !== null) {
+      clearTimeout(spawnTimeoutId);
+      spawnTimeoutId = null;
     }
 
     if (animationFrameId !== null) {
